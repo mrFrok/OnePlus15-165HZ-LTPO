@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.0
+
+* One package selects the guarded Android 16 or native Android 17 backend at each boot.
+* Android 16: audited touch daemon with module-owned settings recovery, per-build enrollment, conflict checks and no stale PID reuse.
+* Android 17: native high-mode and persistent ADFR2 floor policy for the exact qualified firmware. No resident daemon or global refresh-setting writes.
+* Restore explicit installed-app/activity high-slot rules, disable downward window/view preferences for eligible ordinary packages, and automatically prepare camera overrides from the legacy allowlist plus declared CAMERA permission. Critical/system packages remain excluded.
+* Verify the fixed source/template hashes, dynamic policy structure, SELinux metadata and both bind mounts; fail closed and roll back partial transactions.
+* Add read-only per-app diagnostics, synthetic public CI, and optional exact-stock fixture tests. No firmware binaries or proprietary configuration files are distributed.
+* Stable release, validated on a real device. See the [Russian changelog](CHANGELOG.ru.md) for additional details.
+
 ## v1.8
 
 * The two camera fixes are no longer handed out together:

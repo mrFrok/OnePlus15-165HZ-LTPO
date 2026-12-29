@@ -1,13 +1,14 @@
 #!/system/bin/sh
-# Restore the refresh rate setting when the module is removed.
-# Without this the system could be left at value 1, which without our patched
-# config means the stock 90 Hz mode, because the daemon set it before removal.
-
-MODDIR=${0%/*}
-PID=$(cat "$MODDIR/.vrrd.pid" 2>/dev/null)
-[ -n "$PID" ] && kill "$PID" 2>/dev/null
-
-cmd settings put secure oplus_customize_screen_refresh_rate 7 2>/dev/null || \
-  settings put secure oplus_customize_screen_refresh_rate 7 2>/dev/null
-
+ROOT=${0%/*}
+. "$ROOT/platform.sh" || exit 1
+u_conflicts_clear || { echo "Competing module active; no unmount or setting writes, journal retained."; exit 1; }
+case "$(u_route)" in
+ legacy16) exec sh "$ROOT/legacy/uninstall.sh" ;;
+ native17)
+   if [ "$(u_oneline "$ROOT/.legacy-owner")" = owned-v1 ] && u_regular /data/adb/oneplus15_vrr/settings.state; then
+     [ "$(getprop sys.boot_completed)" = 1 ] || { echo "Rollback journal retained; SettingsProvider not ready."; exit 1; }
+     exec sh "$ROOT/recover-owned.sh"
+   fi ;;
+ *) echo "Unknown OS: no settings, signals or unmounts. Retained any old rollback journal." ;;
+esac
 exit 0

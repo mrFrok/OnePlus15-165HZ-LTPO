@@ -4,3 +4,25 @@ patched/
 .vrrd.pid
 vrrd.log
 camera_pkgs.auto
+
+# Local firmware inputs and module runtime data must never be published.
+*.img
+*.ko
+*.so
+*.jar
+*.apk
+*.log
+*.pyc
+__pycache__/
+fixtures-local/
+.camera-candidates
+.camera-lock
+.boot-lock
+.app-policy.*
+.camera-scan.*
+refresh_rate_config_stock.xml
+adfr2-stock.xml
+refresh_rate_config.xml
+multimedia_display_adfr2minfps_config.xml
+oplus_vrr_config.json
+sys_dynamic_frame_config.xml

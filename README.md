@@ -1,67 +1,55 @@
-# OnePlus 15 — 165 Hz with working LTPO
+# OnePlus 15 — 165 Hz with LTPO (Unified)
 
-A Magisk/KernelSU module for the OnePlus 15 (`infinity`, CPH2747) on OxygenOS 16.
-It runs the panel at **165 Hz while you interact** and lets it fall back to the stock
-ADFR mode — down to **1 Hz** — when the screen is idle.
+One Magisk/KernelSU module with two mutually exclusive backends. This is **v2.0.0**, not an unrestricted firmware-independent unlock.
 
-Русская версия: [README.ru.md](README.ru.md)
+Русская версия: [README.ru.md](README.ru.md).
 
-## Why not just pin 165 Hz
+| Firmware | Approach | Idle behaviour |
+|---|---|---|
+| OxygenOS/ColorOS 16, Android 16 (SDK 36) | Guarded legacy touch daemon and generated refresh policy | Return to the OEM adaptive mode after touch inactivity; brightness guards remain stock. |
+| Qualified ColorOS 17, Android 17 (SDK 37) | Native OEM refresh and ADFR2 policy overlays; no resident daemon | Allow the existing 165 Hz reserve mode's floor to reach 1 Hz at any luminance. |
+| Unqualified firmware or device | Fail closed; never start the other backend as a fallback | Stock behaviour |
 
-The panel physically cannot do both. Proven from the firmware, not guessed:
+### Install and upgrade
 
-* In `dtbo.img` the panel timings `sdc_fhd_144` and `sdc_fhd_165` carry **zero**
-  `qcom,mdss-dsi-adfr-min-fps-*` commands and no `oplus,adfr-min-fps-mapping-table`.
-  The 120/90/60 timings do — with the ladder `[120, 60, 30, 20, 10, 1]`.
-* The mode class shown by `dumpsys SurfaceFlinger` (`SA`/`SM`/`OA`) is the DT property
-  `qcom,mdss-dsi-h-sync-skew` (`oplus_adfr_h_skew` in the kernel):
-  0 = SDC_ADFR, 1 = SDC_MFR, 2 = OPLUS_ADFR.
-* At 165 Hz `min_fps` reads 55 — that is `mvt_render` (165/3) from `oplus_vrr_config.json`.
-  Writing 33, 15, 5 or 1 into it sticks but changes nothing: measured current stays
-  136–148 mA, while the 120→60 Hz idle state draws **78 mA**. The panel keeps scanning
-  at 165 regardless.
+Use a booted Android root manager, not recovery. Update the original module in place (ID `OnePlus15-165HZ-LTPO`), disable any separate Native/HighNit module first, reboot and select **High** refresh rate. Do not execute an older module's uninstaller just to upgrade it. On Android 16, stop a running audited v1.9 daemon with its `stop.sh` before updating. See the [migration details](README.ru.md#миграция).
 
-So the only way to get a low idle rate is to leave the 165 Hz mode when idle.
-That is what this module does.
+### Android 17 policy
 
-## How it works
+Qualified **Global CPH2747_17.0.2.301(EX01)** (OP611FL1, ColorOS V17.0.0, AA601, DTBO index 0). The boot hooks check the exact build, OEM configuration and service/driver/HAL hashes, also rejecting competing mounts and OEM RUS overrides. Both generated XML files are verified before either bind; partial transactions roll back.
 
-1. **Patches `refresh_rate_config.xml`** so that the system refresh-rate setting becomes
-   a switch: value `7` selects 165 Hz, value `1` selects the stock ADFR-capable 120 Hz mode.
-   Every `rateId="a-b-c-d"` entry gets its 2nd slot set to `d` (144/165 lowered to 120)
-   and its 4th slot set to `7`.
-2. **Unlocks the boost paths** with `defaultMaxRate="165"`. Without that attribute its
-   default is 120 (`PRIORITY_PAD_MIRAGE_TBL`), and `adjustRefreshForDefaultMax()` clamps
-   app-switch animations, window overrides and floating windows down to 120.
-3. **Frees the camera viewfinders.** Two independent caps are lifted for every app that
-   holds `android.permission.CAMERA` — see [README.ru.md](README.ru.md) for the details.
-4. **`vrrd.sh`** blocks on the touchscreen input device and flips the setting:
-   touch → 165 Hz, `IDLE_TIMEOUT` seconds without touches → 120 Hz, after which the
-   stock OTI/ADFR machinery takes the panel down to 1 Hz on its own.
-   While idle the daemon does not wake at all — it sits in a blocking read, no polling.
+- **High refresh across apps:** the native policy now generates entries for installed ordinary applications, including those absent from the OEM list. It changes the fourth user-selectable rate slot to 7, preserving the first three slots. OEM window/view vote controls and package/activity rules prevent downward application preferences for eligible entries. Those boolean controls apply to the entry, not only to the fourth slot; low system modes are not rewritten to 165 Hz. Critical and privileged system components are excluded from the new overrides, except explicitly named known user-facing clients.
+- **Video viewfinders:** camera-specific entries are limited to installed apps with a declared CAMERA permission or the original known-client fallback. This does not grant Android permissions, read camera-use history or continuously poll. The install-time query handles existing apps at the first reboot. A one-shot post-boot query prepares newly installed unknown camera apps for the next boot. Alternatively, run `ltpo.sh rescan-camera` after installing the app and before rebooting once.
+- **LTPO:** persistent floor settings `1` (default), `15`, `baseline` or `stock`. Allowing a 1 Hz minimum is not a command to scan permanently at 1 Hz. OEM thermal, PWM, HBM, fingerprint/AOD and other display protections are not disabled. Physical panel refresh, logical mode, render rate, actual app FPS and camera capture rates are different quantities.
+- No direct sysfs/register writes, binary patching or partition flashing. Unknown firmware, unavailable inventory, changed bytes or conflicting policy are rejected or handled by the documented static fallback.
 
-## Not tied to a firmware version
+Read status, rescan or diagnose a foreground app:
 
-The patch is generated on the device from whatever `refresh_rate_config.xml` is there.
-No checksums, no version pins — after an OTA it simply rebuilds on the next boot.
-Before mounting it verifies the file looks right, that the line count is unchanged and
-that the patch actually produced 165 Hz entries. If anything fails, nothing is mounted
-and the reason goes to `vrrd.log`.
+```sh
+su -c 'sh /data/adb/modules/OnePlus15-165HZ-LTPO/ltpo.sh status'
+su -c 'sh /data/adb/modules/OnePlus15-165HZ-LTPO/ltpo.sh rescan-camera'
+su -c 'sh /data/adb/modules/OnePlus15-165HZ-LTPO/ltpo.sh check-app'
+```
 
-The KernelSU **action button** rebuilds the patch on demand and prints a report.
+For `check-app`, switch to the app within five seconds; it reports the foreground package's rules, active display mode and render rate separately. No app inventory is printed. If the panel flickers or colours shift at low brightness, select the stock ADFR floor with `ltpo.sh stock` and reboot; disable this module and reboot for fully stock policy.
 
-## Measured
+### Android 16 policy
 
-| state | mode | `min_fps` | current |
-|---|---|---|---|
-| interacting | 165 Hz (`crtc/fps` 165.4) | 55 | 136 mA |
-| idle | 120 Hz, then 60 Hz | **1** | **78 mA** |
+The previous display mode-switching approach is retained with audited safety fixes: the explicit touch daemon switches between High (165 Hz) and an adaptive-capable OEM mode. This branch is enrolled per installed build, validating the OEM XML. Reinstall after an Android 16 OTA to enroll the changed build. Use `stop.sh` before removal or an OTA so module-owned settings can be restored. The previous historical measurements and DT/driver findings ([English](docs/v1.8-README.md), [Russian](docs/v1.8-README.ru.md)) were for Android 16, not proof that the same mode limitations apply on Android 17.
 
-Note: OPlus gates the idle drop on brightness (`hw_nit_limit: 30`), so on a dim screen
-`min_fps` stays high — that is stock behaviour, not this module.
+### Build and tests
 
-## Credits and licence
+```sh
+bash tests/run.sh
+python3 tests/package.py "$(pwd)/OnePlus15-165HZ-LTPO.zip"
+# Optional additional validation using clean exact-stock XMLs, supplied locally:
+python3 tests/native_xml.py /path/to/refresh_rate_config_stock.xml /path/to/adfr2-stock.xml
+python3 tests/rc2_xml.py /path/to/refresh_rate_config_stock.xml
+python3 tests/integration.py /path/to/refresh_rate_config_stock.xml /path/to/adfr2-stock.xml
+```
 
-Based on the idea and the original module by
-[barsikus007 & 天伞桜](https://github.com/barsikus007/OnePlus15-165HZ) (MIT).
-This rewrite is licensed under **GPL-3.0** — see [LICENSE](LICENSE).
+The public tests build a ZIP and use independent synthetic data and mocked Android interfaces to exercise the real installer and boot scripts without privileged operations. No proprietary ROM data is checked into this repository. Optional exact-stock tests verify the production input and output hashes and the exact OLED/ADFR data layout. Automated tests are not physical panel/timing tests; this release has been validated on a real device.
+
+### Credits and licence
+
+Based on the idea and original module by [barsikus007 & 天伞桜](https://github.com/barsikus007/OnePlus15-165HZ) (MIT). This rewrite by mrFrok is licensed under **GPL-3.0**; see [LICENSE](LICENSE). No firmware or proprietary vendor binaries are distributed.
