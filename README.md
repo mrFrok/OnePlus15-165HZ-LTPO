@@ -1,14 +1,16 @@
 # OnePlus 15 — 165 Hz with LTPO (Unified)
 
-One Magisk/KernelSU module with two mutually exclusive backends. This is **v2.0.0**, not an unrestricted firmware-independent unlock.
+One Magisk/KernelSU module with two mutually exclusive backends. In **v2.1.0**, supported Android 17 devices use the native path without a daemon or a build-number allowlist.
 
 Русская версия: [README.ru.md](README.ru.md).
 
 | Firmware | Approach | Idle behaviour |
 |---|---|---|
 | OxygenOS/ColorOS 16, Android 16 (SDK 36) | Guarded legacy touch daemon and generated refresh policy | Return to the OEM adaptive mode after touch inactivity; brightness guards remain stock. |
-| Qualified ColorOS 17, Android 17 (SDK 37) | Native OEM refresh and ADFR2 policy overlays; no resident daemon | Allow the existing 165 Hz reserve mode's floor to reach 1 Hz at any luminance. |
-| Unqualified firmware or device | Fail closed; never start the other backend as a fallback | Stock behaviour |
+| Stock OnePlus 15 ColorOS 17, Android 17 (SDK 37) | Native only; app maxima and ADFR2 qualify separately | On compatible hardware and OEM calibration, the 165 Hz mode may idle to 1 Hz. Otherwise OEM LTPO stays in control. |
+| Different device, Android version or non-stock identity | Fail closed; never start the other backend as a fallback | Stock behaviour |
+
+[Android 17 feature checks and OTA evidence](docs/native17-qualification.md).
 
 ### Install and upgrade
 
@@ -16,12 +18,16 @@ Use a booted Android root manager, not recovery. Update the original module in p
 
 ### Android 17 policy
 
-Qualified **Global CPH2747_17.0.2.301(EX01)** (OP611FL1, ColorOS V17.0.0, AA601, DTBO index 0). The boot hooks check the exact build, OEM configuration and service/driver/HAL hashes, also rejecting competing mounts and OEM RUS overrides. Both generated XML files are verified before either bind; partial transactions roll back.
+The installer identifies the OnePlus 15 family (Global/EU CPH2747, India CPH2745, NA CPH2749 and China PLK110) from consistent OEM product/device and Android 17/SDK 37 metadata, not one build number. During native boot the module considers each policy separately:
+
+- **Apps:** require the OEM 165 Hz capability and a recognized refresh-policy layout. The known stock XML uses pinned byte-for-byte output. Other factory XML can qualify by a bounded schema/attribute validator that preserves unrelated settings. The Android display mode ID need not equal the OEM policy rate ID. A complete observation on the internal display is cached per firmware; after an OTA it may take a second reboot to activate if the early-boot hardware probe cannot resolve the mode.
+- **ADFR2:** never infer 1 Hz support from an app pointing at 165 Hz. The active panel/timings, driver, ADFR HAL and relevant SurfaceFlinger mode/guard implementation must have attested semantics. The stock reserve calibration and VRR brightness/PWM configuration must match structurally or exactly. Exact component digests are fast paths only; the bundled read-only ARM64 checker tests relevant ELF code/data/relocation and canonical VRR values without tying support to whole binary hashes. .201 and .301 both qualify on verified AA601 inputs, with the same default 1 Hz table. On an unrecognized implementation, panel or layout, leave the OEM floor alone; a validated app policy can still activate. The reverse also holds. Inputs from RUS or another mount are not replaced.
+- An install means **the native dispatcher is available**, not that every feature ran or that every physical phone has been measured. After reboot, use **Action** for per-feature results: `exact`, `schema` or `off` plus the reason. Two qualified policies commit together and roll back on a later bind failure. Disable and reboot to remove both overlays; never edit a hash to force support.
 
 - **High refresh across apps:** the native policy now generates entries for installed ordinary applications, including those absent from the OEM list. It changes the fourth user-selectable rate slot to 7, preserving the first three slots. OEM window/view vote controls and package/activity rules prevent downward application preferences for eligible entries. Those boolean controls apply to the entry, not only to the fourth slot; low system modes are not rewritten to 165 Hz. Critical and privileged system components are excluded from the new overrides, except explicitly named known user-facing clients.
 - **Video viewfinders:** camera-specific entries are limited to installed apps with a declared CAMERA permission or the original known-client fallback. This does not grant Android permissions, read camera-use history or continuously poll. The install-time query handles existing apps at the first reboot. A one-shot post-boot query prepares newly installed unknown camera apps for the next boot. Alternatively, run `ltpo.sh rescan-camera` after installing the app and before rebooting once.
 - **LTPO:** persistent floor settings `1` (default), `15`, `baseline` or `stock`. Allowing a 1 Hz minimum is not a command to scan permanently at 1 Hz. OEM thermal, PWM, HBM, fingerprint/AOD and other display protections are not disabled. Physical panel refresh, logical mode, render rate, actual app FPS and camera capture rates are different quantities.
-- No direct sysfs/register writes, binary patching or partition flashing. Unknown firmware, unavailable inventory, changed bytes or conflicting policy are rejected or handled by the documented static fallback.
+- No direct sysfs/register writes, binary patching or partition flashing. Unknown input semantics or an OEM override affect only the relevant policy. Incomplete app inventory falls back to the validated static policy.
 
 Read status, rescan or diagnose a foreground app:
 

@@ -10,12 +10,15 @@ case "$1" in
   *) exit 1 ;;
 esac
 . "$MODDIR/common.sh" && read_config || exit 1
-[ "$PROFILE/$CAMERA_165" = all-app-max/1 ] || exit 0
 if [ "$1" = boot ]; then
   i=0
   while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$i" -lt 30 ]; do sleep 2; i=$((i+1)); done
 fi
 [ "$(getprop sys.boot_completed)" = 1 ] || exit 1
+# One bounded hardware-capability sample, including when CAMERA scan is off.
+# Keep binder out of post-fs-data. Next boot uses build-bound evidence only.
+cap_capture || :
+[ "$PROFILE/$CAMERA_165" = all-app-max/1 ] || exit 0
 u_no_file "$MODDIR/.camera-lock" || u_regular "$MODDIR/.camera-lock" || exit 1
 exec 8<>"$MODDIR/.camera-lock" || exit 1
 flock -n 0 <&8 || exit 1

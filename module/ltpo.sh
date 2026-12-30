@@ -10,12 +10,12 @@ case "$#:$1" in
   1:1|1:15|1:baseline|1:stock) ;;
   *) echo "Usage: ltpo.sh status|check-app|rescan-camera|1|15|baseline|stock"; exit 1 ;;
 esac
-[ ! -L "$MODDIR/.boot-lock" ] || exit 1
+u_no_file "$MODDIR/.boot-lock" || u_regular "$MODDIR/.boot-lock" || exit 1
 exec 8<>"$MODDIR/.boot-lock" || exit 1
 flock -n 0 <&8 || { echo "Module busy; no change."; exit 1; }
 case "$1" in 1|15)
   read_config && [ "$HIGHNIT_1HZ" = 1 ] && verified_mount &&
-    hash_matches "$HAL" "$HAL_SHA" || { echo "Exact active mount, qualified HAL and HIGHNIT_1HZ=1 required; unchanged."; exit 1; } ;;
+    cap_floor && cap_sf && cap_vrr || { echo "Verified native mount, qualified panel/HAL and HIGHNIT_1HZ=1 required; unchanged."; exit 1; } ;;
 esac
 u_atomic "$MODDIR/floor.conf" "$1" || { echo "Policy save failed."; exit 1; }
 echo "Saved floor policy: $1. Reboot to apply; no live changes."

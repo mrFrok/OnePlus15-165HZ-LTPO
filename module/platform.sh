@@ -54,10 +54,19 @@ u_route() {
       case "$ota" in "$model"_*) ;; *) return 1 ;; esac
       printf '%s\n' legacy16 ;;
     17:37)
-      [ "$model" = CPH2747 ] && [ "$dev" = OP611FL1 ] && [ "$rom" = V17.0.0 ] &&
-      [ "$display" = 'CPH2747_17.0.2.301(EX01)' ] &&
-      [ "$ota" = CPH2747_11.C.86_1860_202611250543 ] && [ "$inc" = B.R4T3.9e0c88_1d54cf4_1d4dd3d ] &&
-      [ "$fp" = 'OnePlus/CPH2747/OP611FL1:17/CP2A.260605.016/B.R4T3.9e0c88_1d54cf4_1d4dd3d:user/release-keys' ] || return 1
+      # Identity is the stock product / device family, not a particular release.
+      case "$rom" in V17.*) ;; *) return 1 ;; esac
+      product=$model
+      case "$model/$dev" in
+        CPH2745/OP611FL1|CPH2747/OP611FL1|CPH2749/OP611FL1)
+          [ "$model" != CPH2745 ] || product=CPH2745IN
+          case "$display" in "$model"_17.*'(EX01)'*) ;; *) return 1 ;; esac ;;
+        PLK110/OP60FFL1)
+          case "$display" in PLK110_17.*'(CN01)'*) ;; *) return 1 ;; esac ;;
+        *) return 1 ;;
+      esac
+      case "$ota" in "$model"_*) ;; *) return 1 ;; esac
+      case "$fp" in "OnePlus/$product/$dev:17/"*"/$inc:user/release-keys") ;; *) return 1 ;; esac
       printf '%s\n' native17 ;;
     *) return 1 ;;
   esac

@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.0 — broader native Android 17 support
+- Enable the same native 1 Hz reserve floor on both qualified .201 and .301 AA601 component sets after targeted ELF and OEM policy comparison.
+- Recognize compatible changes outside the checked DRM/ADFR/HWC code and data with a read-only ARM64 checker; preserve OEM floors for actually unknown semantics or unsupported panel timing.
+- Keep Android 16 and the stock-floor rollback unchanged. No resident daemon on Android 17.
+
+- Remove the single-build gate at installation. Select the native path for recognized stock OnePlus 15 SDK 37 ROMs; never select the touch daemon on 17.
+- Verify app high-refresh and ADFR2 compatibility independently against local OEM capabilities and policy. Unknown floors remain stock; unknown refresh policies do not prevent an independently qualified ADFR2 overlay.
+- Understand compatible stock XML revisions without replacing ROM files wholesale. Preserve the existing exact-byte checks on known inputs, rollback on bind failure, and report which features actually ran.
+
 ## v2.0.0
 
 * One package selects the guarded Android 16 or native Android 17 backend at each boot.

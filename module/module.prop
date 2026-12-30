@@ -1,7 +1,7 @@
 id=OnePlus15-165HZ-LTPO
 name=OnePlus 15 165Hz + LTPO (Unified)
-version=v2.0.0
-versionCode=20002
+version=v2.1.0
+versionCode=20100
 author=barsikus007 & 天伞桜, mrFrok
-description=One ZIP: guarded OxygenOS/ColorOS 16 touch daemon or exact ColorOS 17 native ADFR2. Persistent 165-mode brightness policy on qualified build only. Other display/thermal guards stay stock.
+description=OnePlus 15: guarded legacy touch daemon on Android 16; native refresh and LTPO on stock Android 17, qualified by feature at boot. Unknown ADFR2 stays OEM.
 updateJson=https://raw.githubusercontent.com/mrFrok/OnePlus15-165HZ-LTPO/main/update.json

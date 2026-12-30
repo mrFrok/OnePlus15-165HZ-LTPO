@@ -109,6 +109,18 @@ def main():
             assert archive.testzip() is None
             archive.extractall(tree)
         run(sys.executable,tree/'tests/legacy_unit.py')
+        run(sys.executable,tree/'tests/schema_refresh.py',*([stock[0]] if stock else []))
+        run(sys.executable,tree/'tests/schema_adfr.py',*([stock[1]] if stock else []))
+        run(sys.executable,tree/'tests/capabilities.py')
+        # Always build/test the actual source helper on the host. A device
+        # checker is never executed on the host in an emulated Android path.
+        go=os.environ.get('GO','go')
+        subprocess_env={**os.environ,'CGO_ENABLED':'0','GO111MODULE':'on','GOTOOLCHAIN':'local','GOWORK':'off'}
+        subprocess_env.pop('GOOS',None);subprocess_env.pop('GOARCH',None)
+        sp.run([go,'test','.'],cwd=tree/'tools/driverabi',env=subprocess_env,check=True)
+        host_helper=w/'driver-abi-host'
+        sp.run([go,'build','-trimpath','-buildvcs=false','-o',str(host_helper),'.'],cwd=tree/'tools/driverabi',env=subprocess_env,check=True)
+        run(sys.executable,tree/'tests/driver_abi.py',host_helper)
         if stock:
             a,b=stock
             run(sys.executable,tree/'tests/native_xml.py',a,b)

@@ -4,7 +4,7 @@ MODDIR=${0%/*}
 ROOT=${MODDIR%/*}
 . "$ROOT/platform.sh" && [ "$(u_route)" = native17 ] && u_live "$ROOT" || exit 1
 . "$MODDIR/common.sh" || exit 1
-verified_mount || { echo "Current rc2 XML not verified; see ltpo.sh status."; exit 1; }
+verified_mount && [ "$ACTIVE_REFRESH" != off ] || { echo "No verified app policy this boot; see ltpo.sh status."; exit 1; }
 ss=$(pidof system_server 2>/dev/null)
 case "$ss" in ''|*[!0-9]*) echo "system_server=unavailable"; exit 1 ;; esac
 live="/proc/$ss/root$SRC"

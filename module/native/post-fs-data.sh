@@ -4,8 +4,13 @@ MODDIR=${0%/*}
 [ "$(u_route)" = native17 ] || { echo "Unsupported route for native17." >&2; exit 1; }
 u_live "${MODDIR%/*}" || exit 1
 . "$MODDIR/common.sh" || exit 0
+# Never follow a stale runtime symlink / special file, including the log
+# itself, the marker, lock, and final mv destinations in a damaged module.
+u_no_file "$MODDIR/patched" || { [ -d "$MODDIR/patched" ] && [ ! -L "$MODDIR/patched" ]; } || exit 0
+for state in "$LOG" "$MARK" "$MODDIR/.boot-lock" "$PATCH" "$ADFR_PATCH"; do
+  u_no_file "$state" || u_regular "$state" || { echo "Unexpected native state object; boot hook skipped" >&2; exit 0; }
+done
 command -v flock >/dev/null 2>&1 || { say "flock unavailable; stock unchanged"; exit 0; }
-[ ! -L "$MODDIR/.boot-lock" ] || exit 0
 # Android mksh may set FD_CLOEXEC on persistent descriptors above 2.
 # Retain the same open-file-description in the parent and hand a duplicate
 # to external flock on stdin. <> opens read/write without truncating, allowing
@@ -29,19 +34,16 @@ case "$floor" in
   baseline) : ;;
   *) say "invalid floor.conf; stock unchanged"; exit 0 ;;
 esac
-provenance_ok || exit 0
-# Keep the hard-coded digest of the *static* template independent of the
-# dynamic output for this phone. No command substitutions from package data.
+boot_valid && u_live "${MODDIR%/*}" && command -v sha256sum >/dev/null 2>&1 || { say "unstable boot identity or competing module"; exit 0; }
 ROOT=${MODDIR%/*}
-BASE_SHA=$EXPECTED_PATCH
 APP_COUNT=0
 WORK=$(mktemp -d "$MODDIR/.app-policy.XXXXXX") || { say "private workspace unavailable"; exit 0; }
 cleanup_work() { [ -z "$WORK" ] || rm -rf "$WORK"; }
 trap cleanup_work EXIT
 mkdir -p "$MODDIR/patched" || { say "cannot create patch directory"; exit 0; }
-DST="$PATCH.tmp.$$"
-ADFR_DST="$ADFR_PATCH.tmp.$$"
-MT="$MARK.tmp.$$"
+DST="$WORK/refresh"
+ADFR_DST="$WORK/adfr"
+MT="$WORK/marker"
 NATIVE_ATTEMPT=0
 ADFR_ATTEMPT=0
 rollback_one() {
@@ -57,10 +59,10 @@ abort() {
   trap '' HUP INT TERM
   local failed=0
   if [ "$ADFR_ATTEMPT" = 1 ]; then
-    rollback_one "$ADFR_SRC" "$ADFR_PATCH" "$ADFR_STOCK_SHA" || failed=1
+    rollback_one "$ADFR_SRC" "$ADFR_PATCH" "$ADFR_ORIG" || failed=1
   fi
   if [ "$NATIVE_ATTEMPT" = 1 ]; then
-    rollback_one "$SRC" "$PATCH" "$STOCK_SHA" || failed=1
+    rollback_one "$SRC" "$PATCH" "$REFRESH_ORIG" || failed=1
   fi
   rm -f "$DST" "$ADFR_DST" "$MT" "$MARK"
   if [ "$failed" = 0 ]; then
@@ -86,48 +88,93 @@ prepare_metadata() {
   /system/bin/chcon "$ctx" "$dst" 2>>"$LOG" || return 1
   [ "$(/system/bin/ls -ZLd "$dst" 2>/dev/null | awk '{print $1}')" = "$ctx" ] && hash_matches "$dst" "$expected"
 }
-# Build, hash and label BOTH files before the first live mount.
-LC_ALL=C awk -v profile="$PROFILE" -v boost="$BOOST_165" -v camera="$CAMERA_165" -f "$MODDIR/patch.awk" "$SRC" > "$DST" 2>>"$LOG" || abort "Native patch generation failed"
-hash_matches "$DST" "$EXPECTED_PATCH" || abort "Native output SHA-256 mismatch"
-if [ "$PROFILE" = all-app-max ]; then
-  . "$MODDIR/inventory.sh" || abort "app policy functions unavailable"
-  if rc2_inventory && rc2_camera_names; then
-    mv "$DST" "$WORK/base" || abort "cannot stage verified template"
-    hash_matches "$WORK/base" "$BASE_SHA" || abort "untrusted intermediate template"
-    LC_ALL=C awk -v apps="$WORK/names" -v cams="$WORK/cams" -v camera="$CAMERA_165" -f "$MODDIR/app-rules.awk" "$WORK/base" > "$DST" || abort "app policy generation failed"
-    LC_ALL=C awk -v base="$WORK/base" -v apps="$WORK/names" -v cams="$WORK/cams" -v camera="$CAMERA_165" -f "$MODDIR/check-app-rules.awk" "$DST" || abort "app policy structural validation failed"
-    APP_COUNT=$(awk 'END{print NR+0}' "$WORK/names") && EXPECTED_PATCH=$(u_hash "$DST") && valid_sha "$EXPECTED_PATCH" || abort "invalid app policy result"
+# Independently qualify *features* before committing anything. A policy the
+# device cannot prove is never mounted, unmounted, or used to select a daemon.
+prepare_refresh() {
+  local schema
+  REFRESH_ORIG=$(source_digest "$SRC" "$RUS" 4194304) || { say "Apps: skipped (missing/ambiguous stock XML, RUS, or existing mount)"; return 1; }
+  cap_app || { say "Apps: skipped (no trusted internal 165 Hz capability for this firmware)"; return 1; }
+  if [ "$REFRESH_ORIG" = "$STOCK_SHA" ]; then
+    REFRESH_KIND=exact; schema=0
+    LC_ALL=C awk -v profile="$PROFILE" -v boost="$BOOST_165" -v camera="$CAMERA_165" -f "$MODDIR/patch.awk" "$SRC" > "$DST" 2>>"$LOG" &&
+      hash_matches "$DST" "$EXPECTED_PATCH" || abort "qualified refresh generator/output checksum failed"
   else
-    say "PM inventory unavailable/invalid; static rc1 policy only. No package overrides."
+    REFRESH_KIND=schema; schema=1
+    factory_backing "$SRC" || { say "Apps: skipped (unverified backing filesystem)"; return 1; }
+    snapshot_xml "$SRC" "$WORK/refresh.in" "$REFRESH_ORIG" || { say "Apps: skipped (invalid/changing XML bytes)"; return 1; }
+    LC_ALL=C awk -v profile="$PROFILE" -v boost="$BOOST_165" -v camera="$CAMERA_165" -f "$MODDIR/schema-refresh.awk" "$WORK/refresh.in" > "$DST" 2>>"$LOG" ||
+      { say "Apps: skipped (unrecognized refresh policy layout/rate mapping)"; return 1; }
+    EXPECTED_PATCH=$(u_hash "$DST") || abort "cannot checksum generated refresh XML"
   fi
-fi
-prepare_metadata "$SRC" "$DST" "$EXPECTED_PATCH" || abort "Native output metadata failed"
-ADFR_MARK=off
-if [ "$ADFR_ENABLED" = 1 ]; then
-  LC_ALL=C awk -v high="$HIGHNIT_1HZ" -v dim="$DIM15" -v trial="$TRIAL" -f "$MODDIR/patch-adfr.awk" "$ADFR_SRC" > "$ADFR_DST" 2>>"$LOG" || abort "ADFR2 patch generation failed"
-  hash_matches "$ADFR_DST" "$ADFR_EXPECTED_PATCH" || abort "ADFR2 output SHA-256 mismatch"
+  BASE_SHA=$EXPECTED_PATCH
+  if [ "$PROFILE" = all-app-max ]; then
+    . "$MODDIR/inventory.sh" || abort "app policy functions unavailable"
+    if rc2_inventory && rc2_camera_names; then
+      mv "$DST" "$WORK/base" || abort "cannot stage verified template"
+      hash_matches "$WORK/base" "$BASE_SHA" || abort "intermediate template changed"
+      if LC_ALL=C awk -v schema="$schema" -v apps="$WORK/names" -v cams="$WORK/cams" -v camera="$CAMERA_165" -f "$MODDIR/app-rules.awk" "$WORK/base" > "$DST" 2>>"$LOG" &&
+         LC_ALL=C awk -v schema="$schema" -v base="$WORK/base" -v apps="$WORK/names" -v cams="$WORK/cams" -v camera="$CAMERA_165" -f "$MODDIR/check-app-rules.awk" "$DST" 2>>"$LOG"; then
+        APP_COUNT=$(awk -v schema="$schema" '!(schema && $0=="com.antutu.benchmark.full"){n++} END{print n+0}' "$WORK/names") && EXPECTED_PATCH=$(u_hash "$DST") || abort "cannot checksum per-app XML"
+      else
+        # A new vendor-specific window rule must not suppress all other features.
+        mv "$WORK/base" "$DST" && hash_matches "$DST" "$BASE_SHA" || abort "cannot restore checked static template"
+        EXPECTED_PATCH=$BASE_SHA; APP_COUNT=0
+        say "Apps: installed-package additions skipped (OEM entry semantics not recognized); validated static policy retained."
+      fi
+    else
+      say "Apps: inventory unavailable; static policy only."
+    fi
+  fi
+  prepare_metadata "$SRC" "$DST" "$EXPECTED_PATCH" || abort "refresh output metadata failed"
+  PROFILE_KEY="$PROFILE/$BOOST_165/$CAMERA_165"
+}
+prepare_adfr() {
+  [ "$ADFR_ENABLED" = 1 ] || { say "ADFR2: OEM policy selected"; return 1; }
+  ADFR_ORIG=$(source_digest "$ADFR_SRC" "$ADFR_RUS" 1048576) || { say "ADFR2: unchanged (missing/ambiguous stock table, RUS, or existing mount)"; return 1; }
+  # The panel command ladder and the HAL bin/slot consumer must both be
+  # attested. A working high-refresh app rule does not establish either.
+  cap_hal || { say "ADFR2: unchanged (unrecognized HAL slot implementation)"; return 1; }
+  cap_vrr || { say "ADFR2: unchanged (OEM brightness/PWM envelope not qualified)"; return 1; }
+  cap_sf || { say "ADFR2: unchanged (unrecognized SurfaceFlinger consumer)"; return 1; }
+  cap_driver || { say "ADFR2: unchanged (driver minfps implementation not recognized)"; return 1; }
+  cap_floor_panel || { say "ADFR2: unchanged (active panel/DTBO command ladder not verified)"; return 1; }
+  if [ "$ADFR_ORIG" = "$ADFR_STOCK_SHA" ]; then
+    ADFR_KIND=exact
+    LC_ALL=C awk -v high="$HIGHNIT_1HZ" -v dim="$DIM15" -v trial="$TRIAL" -f "$MODDIR/patch-adfr.awk" "$ADFR_SRC" > "$ADFR_DST" 2>>"$LOG" &&
+      hash_matches "$ADFR_DST" "$ADFR_EXPECTED_PATCH" || abort "qualified ADFR2 generator/output checksum failed"
+  else
+    ADFR_KIND=schema
+    factory_backing "$ADFR_SRC" || { say "ADFR2: unchanged (unverified backing filesystem)"; return 1; }
+    snapshot_xml "$ADFR_SRC" "$WORK/adfr.in" "$ADFR_ORIG" || { say "ADFR2: unchanged (invalid/changing XML bytes)"; return 1; }
+    LC_ALL=C awk -v high="$HIGHNIT_1HZ" -v dim="$DIM15" -v trial="$TRIAL" -f "$MODDIR/schema-adfr.awk" "$WORK/adfr.in" > "$ADFR_DST" 2>>"$LOG" ||
+      { say "ADFR2: unchanged (unrecognized OEM schema/calibration)"; return 1; }
+    ADFR_EXPECTED_PATCH=$(u_hash "$ADFR_DST") || abort "cannot checksum generated ADFR2 XML"
+  fi
   prepare_metadata "$ADFR_SRC" "$ADFR_DST" "$ADFR_EXPECTED_PATCH" || abort "ADFR2 output metadata failed"
-  ADFR_MARK=$ADFR_EXPECTED_PATCH
+}
+if ! prepare_refresh; then REFRESH_KIND=off; PROFILE_KEY=off; BASE_SHA=off; EXPECTED_PATCH=off; APP_COUNT=0; fi
+if ! prepare_adfr; then ADFR_KIND=off; ADFR_MODE=0/0; ADFR_EXPECTED_PATCH=off; fi
+if [ "$REFRESH_KIND/$ADFR_KIND" = off/off ]; then say "No validated native overlay this boot. Both OEM policies untouched; no daemon."; exit 0; fi
+# Two genuinely compatible overlays still commit as one transaction. Build and
+# label both before first bind; recheck all source identities immediately before.
+if [ "$REFRESH_KIND" != off ]; then
+  native_original && mv -f "$DST" "$PATCH" || abort "refresh source/RUS/mount changed or staging failed"
 fi
-native_original || abort "Native source/RUS/mount changed before commit"
-if [ "$ADFR_ENABLED" = 1 ]; then adfr_original || abort "ADFR2 source/RUS/mount changed before commit"; fi
-mv -f "$DST" "$PATCH" || abort "cannot commit Native patch file"
-if [ "$ADFR_ENABLED" = 1 ]; then mv -f "$ADFR_DST" "$ADFR_PATCH" || abort "cannot commit ADFR2 patch file"; fi
-printf '%s\n' "$BOOT" "$BASE_SHA" "$ADFR_MODE" "$ADFR_MARK" "$EXPECTED_PATCH" "$APP_COUNT" > "$MT" || abort "cannot prepare verified marker"
-# Commit each mount only after rechecking the stock target. Any later failure
-# attempts rollback of both; the verified marker exists only on full success.
-native_original && hash_matches "$PATCH" "$EXPECTED_PATCH" || abort "Native pre-bind verification failed"
-NATIVE_ATTEMPT=1
-mount -o bind "$PATCH" "$SRC" 2>>"$LOG" || abort "Native bind failed"
-verify_target "$SRC" "$PATCH" "$EXPECTED_PATCH" || abort "Native bind verification failed"
-if [ "$ADFR_ENABLED" = 1 ]; then
+if [ "$ADFR_KIND" != off ]; then
+  adfr_original && mv -f "$ADFR_DST" "$ADFR_PATCH" || abort "ADFR2 source/RUS/mount changed or staging failed"
+fi
+printf '%s\n' "$BOOT" "$PROFILE_KEY" "$REFRESH_KIND" "$BASE_SHA" "$EXPECTED_PATCH" "$APP_COUNT" "$ADFR_MODE" "$ADFR_KIND" "$ADFR_EXPECTED_PATCH" > "$MT" && chmod 0600 "$MT" || abort "cannot prepare verified marker"
+if [ "$REFRESH_KIND" != off ]; then
+  native_original && hash_matches "$PATCH" "$EXPECTED_PATCH" || abort "refresh pre-bind verification failed"
+  NATIVE_ATTEMPT=1
+  mount -o bind "$PATCH" "$SRC" 2>>"$LOG" && verify_target "$SRC" "$PATCH" "$EXPECTED_PATCH" || abort "refresh bind verification failed"
+fi
+if [ "$ADFR_KIND" != off ]; then
   adfr_original && hash_matches "$ADFR_PATCH" "$ADFR_EXPECTED_PATCH" || abort "ADFR2 pre-bind verification failed"
   ADFR_ATTEMPT=1
-  mount -o bind "$ADFR_PATCH" "$ADFR_SRC" 2>>"$LOG" || abort "ADFR2 bind failed"
-  verify_target "$ADFR_SRC" "$ADFR_PATCH" "$ADFR_EXPECTED_PATCH" || abort "ADFR2 bind verification failed"
+  mount -o bind "$ADFR_PATCH" "$ADFR_SRC" 2>>"$LOG" && verify_target "$ADFR_SRC" "$ADFR_PATCH" "$ADFR_EXPECTED_PATCH" || abort "ADFR2 bind verification failed"
 fi
-mv -f "$MT" "$MARK" || abort "marker commit failed"
-verified_mount || abort "final transaction verification failed"
+mv -f "$MT" "$MARK" && verified_mount || abort "final native transaction verification failed"
 trap - HUP INT TERM
-say "verified combined XML transaction: $PROFILE, BOOST_165=$BOOST_165, CAMERA_165=$CAMERA_165, HIGHNIT_1HZ=$HIGHNIT_1HZ, DIM15=$DIM15, persistent-floor=$floor; regular app packages=$APP_COUNT; no setting writes or daemon"
+say "Native transaction verified: apps=$REFRESH_KIND profile=$PROFILE_KEY packages=$APP_COUNT; ADFR2=$ADFR_KIND mode=$ADFR_MODE; requested-floor=$floor. No resident daemon."
 exit 0

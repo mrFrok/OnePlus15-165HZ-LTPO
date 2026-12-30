@@ -5,7 +5,7 @@
 [ "${BOOTMODE:-true}" = true ] || abort "Install from a booted Android root manager, not recovery."
 [ -d "$MODPATH" ] && [ ! -L "$MODPATH" ] && u_regular "$MODPATH/module.prop" || abort "Invalid module staging path."
 u_conflicts_clear || abort "Disable other 165/HighNit modules, clear pending upgrades, and retry."
-route=$(u_route) || abort "Unsupported device/firmware. No automatic fallback between Android 16 and 17."
+route=$(u_route) || abort "Not a recognized stock OnePlus 15 Android 16/17 product and SDK. No cross-version fallback."
 active="$U_MODS/$U_ID"
 [ "$MODPATH" != "$active" ] || abort "A staged manager update is required."
 [ ! -L "$active" ] && u_no_file "$active/remove" || abort "Removing/ambiguous previous module; cancel removal first."
@@ -67,9 +67,14 @@ if [ "$route" = legacy16 ]; then u_atomic "$MODPATH/.legacy-owner" owned-v1 || a
   fi
   u_atomic "$MODDIR/floor.conf" "$floor" || exit 1
 ) || abort "Unsafe/incompatible native configuration; update not applied."
+# Native helper is optional on already-audited exact components and on OS16.
+# Magisk extractors may not preserve archive Unix exec mode.
+if [ "$route" = native17 ] && u_regular "$MODPATH/native/driver-abi"; then
+  chmod 0755 "$MODPATH/native/driver-abi" || abort "Cannot prepare native compatibility checker."
+fi
 if [ "$route" = native17 ]; then
   sh "$MODPATH/native/camera-scan.sh" install || ui_print "- CAMERA inventory temporarily unavailable; known installed clients + OEM fallback on boot."
 fi
 ui_print "- Unified: $route. Branch selected anew every boot."
-if [ "$route" = native17 ]; then ui_print "- Persistent ADFR2 floor: $(u_oneline "$MODPATH/native/floor.conf"). Disable + reboot to return to full stock."; fi
+if [ "$route" = native17 ]; then ui_print "- Requested ADFR2 floor (boot qualification required): $(u_oneline "$MODPATH/native/floor.conf"). Disable + reboot to return to full stock."; fi
 ui_print "- Only this module should be enabled. Reboot after installation."
